@@ -20,13 +20,13 @@ class MainActivity : Activity() {
         }
 
         val title = TextView(this).apply {
-            text = "MY VPN Taiwan"
+            text = "MY VPN"
             textSize = 28f
             setTextColor(Color.rgb(25, 45, 75))
             gravity = Gravity.CENTER
         }
         val status = TextView(this).apply {
-            text = "尚未配置台湾服务器"
+            text = "服务器尚未配置"
             textSize = 16f
             setTextColor(Color.DKGRAY)
             gravity = Gravity.CENTER
