@@ -1,5 +1,6 @@
 package tw.myvpn.taiwan
 
+import android.app.Activity
 import androidx.activity.ComponentActivity
 import android.net.VpnService
 import android.os.Bundle
