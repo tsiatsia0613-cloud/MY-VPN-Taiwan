@@ -16,8 +16,9 @@ need_root(){ [[ "$EUID" -eq 0 ]] || die "请使用 sudo 运行。"; }
 valid_id(){ [[ "$1" =~ ^[a-zA-Z0-9_-]{1,32}$ ]]; }
 valid_pubkey(){
   [[ "$1" =~ ^[A-Za-z0-9+/]{43}=$ ]] || return 1
-  printf '%s' "$1" | wg pubkey >/dev/null 2>&1 && return 1
-  return 0
+  local decoded_len
+  decoded_len="$(printf '%s' "$1" | base64 -d 2>/dev/null | wc -c | tr -d ' ')"
+  [[ "$decoded_len" == "32" ]]
 }
 server_public_key(){
   [[ -s "$WG_DIR/server-publickey" ]] || die "找不到服务器公钥，请先运行 bootstrap-wireguard.sh。"
