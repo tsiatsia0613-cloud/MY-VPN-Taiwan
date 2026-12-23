@@ -1,6 +1,8 @@
 package tw.myvpn.taiwan
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.activity.ComponentActivity
 import android.net.VpnService
 import android.os.Bundle
@@ -13,8 +15,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import com.wireguard.android.backend.GoBackend
 import com.wireguard.android.backend.Tunnel
 import com.wireguard.config.Config
+import com.wireguard.crypto.Key
+import com.wireguard.crypto.KeyPair
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.nio.charset.StandardCharsets
 import java.security.KeyStore
 import java.util.concurrent.Executors
 import javax.crypto.Cipher
@@ -31,6 +36,10 @@ class MainActivity : ComponentActivity() {
     private lateinit var importButton: Button
     private lateinit var connectButton: Button
     private lateinit var disconnectButton: Button
+    private lateinit var generateKeyButton: Button
+    private lateinit var copyPublicKeyButton: Button
+    private lateinit var publicKeyView: TextView
+    private var clientKeyPair: KeyPair? = null
     private var tunnelConfig: Config? = null
     @Volatile private var tunnelUp = false
 
@@ -73,16 +82,22 @@ class MainActivity : ComponentActivity() {
         backend = GoBackend(applicationContext)
         buildScreen()
         try {
-            val saved = loadEncryptedConfig()
+            val saved = loadEncryptedBytes("wg-config.enc")
             if (saved != null) {
                 tunnelConfig = Config.parse(ByteArrayInputStream(saved))
                 showStatus("已恢复本机加密保存的配置，可以连接")
             } else {
-                showStatus("请先导入 WireGuard 配置文件")
+                showStatus("请先导入配置，或生成本机设备密钥")
+            }
+            val privateKeyBytes = loadEncryptedBytes("client-privatekey.enc")
+            if (privateKeyBytes != null) {
+                val privateKey = Key.fromBase64(String(privateKeyBytes, StandardCharsets.UTF_8))
+                clientKeyPair = KeyPair(privateKey)
+                refreshPublicKey()
             }
         } catch (e: Exception) {
             tunnelConfig = null
-            showStatus("本机配置无法解密，请重新导入：${e.message ?: "密钥不可用"}")
+            showStatus("本机加密数据无法读取，请重新导入或检查设备密钥：${e.message ?: "密钥不可用"}")
         }
         updateButtons()
     }
@@ -118,8 +133,24 @@ class MainActivity : ComponentActivity() {
             text = "断开连接"
             setOnClickListener { disconnectTunnel() }
         }
+        generateKeyButton = Button(this).apply {
+            text = "生成本机设备密钥"
+            setOnClickListener { generateClientKeyPair() }
+        }
+        publicKeyView = TextView(this).apply {
+            textSize = 12f
+            setTextColor(Color.DKGRAY)
+            gravity = Gravity.CENTER
+            setPadding(0, 12, 0, 12)
+            text = "尚未生成设备公钥"
+        }
+        copyPublicKeyButton = Button(this).apply {
+            text = "复制设备公钥（可提供给管理员）"
+            setOnClickListener { copyPublicKey() }
+            isEnabled = false
+        }
         val note = TextView(this).apply {
-            text = "配置使用 Android 系统密钥库加密保存在本机，不会上传。请勿分享配置文件或私钥。卸载应用或清除应用数据后，需要重新导入配置。"
+            text = "设备私钥在本机生成，并使用 Android 系统密钥库加密保存；服务器只需要设备公钥。绝不要分享私钥。卸载应用或清除应用数据后，设备密钥无法恢复，需要重新登记新公钥。"
             textSize = 13f
             setTextColor(Color.GRAY)
             gravity = Gravity.CENTER
@@ -130,6 +161,9 @@ class MainActivity : ComponentActivity() {
         root.addView(importButton)
         root.addView(connectButton)
         root.addView(disconnectButton)
+        root.addView(generateKeyButton)
+        root.addView(publicKeyView)
+        root.addView(copyPublicKeyButton)
         root.addView(note)
         setContentView(root)
     }
@@ -189,7 +223,7 @@ class MainActivity : ComponentActivity() {
         return generator.generateKey()
     }
 
-    private fun saveEncryptedConfig(plain: ByteArray) {
+    private fun encryptToFile(name: String, plain: ByteArray) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
         val encrypted = cipher.doFinal(plain)
@@ -198,11 +232,11 @@ class MainActivity : ComponentActivity() {
         output[0] = iv.size.toByte()
         System.arraycopy(iv, 0, output, 1, iv.size)
         System.arraycopy(encrypted, 0, output, 1 + iv.size, encrypted.size)
-        File(filesDir, "wg-config.enc").writeBytes(output)
+        File(filesDir, name).writeBytes(output)
     }
 
-    private fun loadEncryptedConfig(): ByteArray? {
-        val file = File(filesDir, "wg-config.enc")
+    private fun loadEncryptedBytes(name: String): ByteArray? {
+        val file = File(filesDir, name)
         if (!file.exists()) return null
         val stored = file.readBytes()
         if (stored.isEmpty()) throw IllegalStateException("加密文件为空")
@@ -217,12 +251,49 @@ class MainActivity : ComponentActivity() {
         return cipher.doFinal(encrypted)
     }
 
+    private fun saveEncryptedConfig(plain: ByteArray) {
+        encryptToFile("wg-config.enc", plain)
+    }
+
+    private fun generateClientKeyPair() {
+        if (clientKeyPair != null || File(filesDir, "client-privatekey.enc").exists()) {
+            showStatus("本机已有设备密钥。为避免误换密钥，暂不重复生成。")
+            return
+        }
+        try {
+            val pair = KeyPair()
+            val privateBytes = pair.getPrivateKey().toBase64().toByteArray(StandardCharsets.UTF_8)
+            encryptToFile("client-privatekey.enc", privateBytes)
+            clientKeyPair = pair
+            refreshPublicKey()
+            showStatus("设备密钥已在本机生成并加密保存。请只复制公钥给管理员。")
+        } catch (e: Exception) {
+            showStatus("生成设备密钥失败：${e.message ?: "未知错误"}")
+        }
+    }
+
+    private fun refreshPublicKey() {
+        val publicKey = clientKeyPair?.getPublicKey()?.toBase64()
+        publicKeyView.text = publicKey ?: "尚未生成设备公钥"
+        copyPublicKeyButton.isEnabled = publicKey != null
+        generateKeyButton.isEnabled = publicKey == null
+    }
+
+    private fun copyPublicKey() {
+        val publicKey = clientKeyPair?.getPublicKey()?.toBase64() ?: return
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("MY VPN public key", publicKey))
+        showStatus("设备公钥已复制。只把这段公钥提供给管理员，不要复制或发送私钥。")
+    }
+
     private fun showStatus(message: String) {
         status.text = message
     }
 
     private fun updateButtons() {
         val hasConfig = tunnelConfig != null
+        if (::generateKeyButton.isInitialized) generateKeyButton.isEnabled = clientKeyPair == null && !File(filesDir, "client-privatekey.enc").exists()
+        if (::copyPublicKeyButton.isInitialized) copyPublicKeyButton.isEnabled = clientKeyPair != null
         importButton.isEnabled = !tunnelUp
         connectButton.isEnabled = hasConfig && !tunnelUp
         disconnectButton.isEnabled = tunnelUp
