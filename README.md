@@ -1,13 +1,13 @@
-# MY VPN Taiwan
+# MY VPN
 
-面向本人、家人和受邀朋友的台湾节点 Android VPN 项目。
+面向本人、家人和受邀朋友使用的 Android VPN 项目。
 
 ## 当前阶段
 
 - Android Kotlin 工程骨架已建立。
 - GitHub Actions 已配置 debug APK 自动构建。
 - 当前界面仅为初始化占位页，**尚未实现 WireGuard 隧道、服务器端 API 或管理后台**。
-- 尚未购买或部署台湾服务器，尚无可用 APK。
+- 尚未购买或部署服务器，尚无可用 APK。
 
 ## 技术路线
 
