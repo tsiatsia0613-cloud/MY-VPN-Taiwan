@@ -1,28 +1,10 @@
-# MY VPN — 台湾节点自建服务端
+# MY VPN — 服务端部署与设备管理
 
-本目录提供 Ubuntu VPS 的 WireGuard 初始化脚本。当前脚本只负责安装并启动服务端基础隧道，不会自动创建客户端、邀请用户或管理设备。
+本目录包含 WireGuard 初始化和私密设备管理脚本，面向本人及明确受邀的家人、朋友。
 
-## 适用范围
+## 1. 初始化服务端
 
-- Ubuntu 24.04 LTS（其他 Ubuntu 版本可能可用，但尚未验证）
-- WireGuard UDP 默认端口：51820
-- 默认 VPN 网段：10.66.0.0/24
-- 默认服务器地址：10.66.0.1/24
-- 默认公网网卡由系统 IPv4 默认路由自动识别
-
-## 安全说明
-
-- 仅用于本人及明确受邀的家人、朋友设备，不得配置成公开代理或向陌生人开放。
-- 脚本不会把服务器私钥写入仓库；私钥只保存在服务器 `/etc/wireguard/server-privatekey` 和 WireGuard 服务配置中。
-- 不要把服务器私钥、客户端私钥、SSH 密码或验证码发给任何人，也不要提交到 GitHub。
-- 脚本不会清空现有防火墙规则，不会更改 SSH；若 UFW 已启用，只添加 WireGuard UDP 允许规则。
-- 还必须在 VPS 控制台的云防火墙/安全组放行 UDP 51820。
-- 脚本不会自动配置 IPv6 VPN；客户端端到端配置完成前，不应把它当作已具备 IPv6 防泄漏保护的成品。
-- 尚未经过真实 VPS 部署和外网连接测试。
-
-## 部署步骤
-
-先在 LightNode 或其他确认允许私人 WireGuard 使用的 VPS 上安装 Ubuntu 24.04。确认实例已开通并可通过 SSH 登录后，再由管理员在服务器终端执行：
+先准备 Ubuntu 24.04 VPS，并确认服务商允许私人 WireGuard 使用。执行：
 
 ```bash
 sudo apt-get update
@@ -31,30 +13,55 @@ curl -fsSL https://raw.githubusercontent.com/tsiatsia0613-cloud/MY-VPN-Taiwan/ma
 sudo bash /tmp/my-vpn-bootstrap.sh
 ```
 
-脚本执行后检查：
+在 VPS 云防火墙/安全组放行 UDP 51820。脚本不会更改 SSH 或清空现有防火墙规则。
+
+## 2. 添加设备
+
+将管理脚本下载到 VPS：
 
 ```bash
-sudo wg show
-sudo systemctl status wg-quick@wg0 --no-pager
-sudo cat /etc/wireguard/server-publickey
+curl -fsSL https://raw.githubusercontent.com/tsiatsia0613-cloud/MY-VPN-Taiwan/main/server/manage-device.sh -o /usr/local/sbin/my-vpn-device
+sudo chmod 700 /usr/local/sbin/my-vpn-device
 ```
 
-服务器公钥可以用于后续生成客户端配置；服务器私钥绝不能公开。
-
-## 可选参数
-
-运行脚本前可设置环境变量，例如：
+为每台设备分配唯一 ID，并使用服务器公网 IP 或域名：
 
 ```bash
-sudo WG_PORT=51820 WG_INTERFACE=wg0 bash /tmp/my-vpn-bootstrap.sh
+sudo bash /usr/local/sbin/my-vpn-device add phone01 "我的安卓手机" 你的服务器公网IP:51820
 ```
 
-若修改默认 VPN 网段，必须同步修改后续客户端地址和路由配置。
+脚本会为该设备单独生成密钥、分配 VPN 地址、将公钥加入运行中的 WireGuard，并将客户端配置保存在服务器：
 
-## 当前尚未实现
+`/etc/wireguard/clients/phone01.conf`
 
-- 客户端密钥生成与安全分发
-- 邀请码 / 二维码
-- 添加、停用和撤销设备的管理后台
-- DNS、IPv6、Kill Switch 的完整配置与实测
-- Android App 与服务器的自动注册流程
+配置文件权限为 600，包含客户端私钥，属于敏感凭据。若服务器安装了 `qrencode`，添加设备时会在终端显示二维码；只能让对应设备扫描，不要截图公开或转发。
+
+可选安装二维码工具：
+
+```bash
+sudo apt-get install -y qrencode
+```
+
+## 3. 查看设备
+
+```bash
+sudo bash /usr/local/sbin/my-vpn-device list
+```
+
+## 4. 撤销设备
+
+设备遗失或不再授权时：
+
+```bash
+sudo bash /usr/local/sbin/my-vpn-device revoke phone01
+```
+
+该命令会从运行中的 WireGuard 移除对应公钥，并从服务端配置和设备登记表中删除该设备记录及客户端配置文件。已复制出去的配置仍应视为泄露风险；撤销后不能再通过服务器建立隧道。
+
+## 重要限制
+
+- 此脚本是服务器端命令行管理工具，不是网页后台，也尚未与 Android App 自动配对。
+- 当前客户端配置只路由 IPv4（`0.0.0.0/0`），不包含 IPv6 默认路由。部署前必须另行完成 IPv6 防泄漏策略与测试；不能宣称已具备完整防泄漏保护。
+- `AllowedIPs = 0.0.0.0/0` 会把 IPv4 流量导入 VPN；DNS 使用 1.1.1.1，可通过 `WG_DNS` 覆盖。
+- 脚本尚未在真实 VPS 上执行验证。先在新建测试服务器验证，不要直接在承载重要业务的服务器上运行。
+- 仅限私密邀请制使用，不配置为公开代理。
