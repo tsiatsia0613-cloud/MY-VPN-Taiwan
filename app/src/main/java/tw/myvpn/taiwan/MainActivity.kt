@@ -9,8 +9,11 @@ import android.os.Bundle
 import android.graphics.Color
 import android.view.Gravity
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
+import android.text.InputType
 import androidx.activity.result.contract.ActivityResultContracts
 import com.wireguard.android.backend.GoBackend
 import com.wireguard.android.backend.Tunnel
@@ -39,6 +42,11 @@ class MainActivity : ComponentActivity() {
     private lateinit var generateKeyButton: Button
     private lateinit var copyPublicKeyButton: Button
     private lateinit var publicKeyView: TextView
+    private lateinit var serverEndpointInput: EditText
+    private lateinit var serverPublicKeyInput: EditText
+    private lateinit var clientAddressInput: EditText
+    private lateinit var dnsInput: EditText
+    private lateinit var buildConfigButton: Button
     private var clientKeyPair: KeyPair? = null
     private var tunnelConfig: Config? = null
     @Volatile private var tunnelUp = false
@@ -149,6 +157,31 @@ class MainActivity : ComponentActivity() {
             setOnClickListener { copyPublicKey() }
             isEnabled = false
         }
+        serverEndpointInput = EditText(this).apply {
+            hint = "服务器地址:端口，例如 vpn.example.com:51820"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            singleLine = true
+        }
+        serverPublicKeyInput = EditText(this).apply {
+            hint = "服务器 WireGuard 公钥"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            singleLine = true
+        }
+        clientAddressInput = EditText(this).apply {
+            hint = "分配给本设备的地址，例如 10.66.0.2/32"
+            inputType = InputType.TYPE_CLASS_TEXT
+            singleLine = true
+        }
+        dnsInput = EditText(this).apply {
+            hint = "DNS（默认 1.1.1.1）"
+            inputType = InputType.TYPE_CLASS_TEXT
+            setText("1.1.1.1")
+            singleLine = true
+        }
+        buildConfigButton = Button(this).apply {
+            text = "在本机生成并保存 VPN 配置"
+            setOnClickListener { buildAndSaveConfig() }
+        }
         val note = TextView(this).apply {
             text = "设备私钥在本机生成，并使用 Android 系统密钥库加密保存；服务器只需要设备公钥。绝不要分享私钥。卸载应用或清除应用数据后，设备密钥无法恢复，需要重新登记新公钥。"
             textSize = 13f
@@ -164,8 +197,14 @@ class MainActivity : ComponentActivity() {
         root.addView(generateKeyButton)
         root.addView(publicKeyView)
         root.addView(copyPublicKeyButton)
+        root.addView(serverEndpointInput)
+        root.addView(serverPublicKeyInput)
+        root.addView(clientAddressInput)
+        root.addView(dnsInput)
+        root.addView(buildConfigButton)
         root.addView(note)
-        setContentView(root)
+        val scroll = ScrollView(this).apply { addView(root) }
+        setContentView(scroll)
     }
 
     private fun requestVpnPermissionAndConnect() {
@@ -269,6 +308,48 @@ class MainActivity : ComponentActivity() {
             showStatus("设备密钥已在本机生成并加密保存。请只复制公钥给管理员。")
         } catch (e: Exception) {
             showStatus("生成设备密钥失败：${e.message ?: "未知错误"}")
+        }
+    }
+
+    private fun buildAndSaveConfig() {
+        val pair = clientKeyPair
+        if (pair == null) {
+            showStatus("请先生成本机设备密钥")
+            return
+        }
+        try {
+            val endpoint = serverEndpointInput.text.toString().trim()
+            val serverKeyText = serverPublicKeyInput.text.toString().trim()
+            val address = clientAddressInput.text.toString().trim()
+            val dns = dnsInput.text.toString().trim().ifBlank { "1.1.1.1" }
+            require(endpoint.matches(Regex("^[A-Za-z0-9.-]+:[0-9]{1,5}$"))) { "服务器地址格式应为 域名或IP:端口" }
+            val port = endpoint.substringAfterLast(':').toInt()
+            require(port in 1..65535) { "服务器端口必须在 1–65535 之间" }
+            val serverKey = Key.fromBase64(serverKeyText)
+            require(serverKey.toBase64() == serverKeyText) { "服务器公钥格式不正确" }
+            require(address.matches(Regex("^(?:[0-9]{1,3}\\.){3}[0-9]{1,3}/(?:[0-9]|[12][0-9]|3[0-2])$"))) { "设备地址格式应为 IPv4/掩码，例如 10.66.0.2/32" }
+            val ip = address.substringBefore('/').split('.').map { it.toInt() }
+            require(ip.all { it in 0..255 }) { "设备 IPv4 地址无效" }
+            require(dns.matches(Regex("^(?:[0-9]{1,3}\\.){3}[0-9]{1,3}$")) && dns.split('.').all { it.toInt() in 0..255 }) { "DNS 必须填写有效 IPv4 地址" }
+            val configText = """[Interface]
+PrivateKey = ${pair.getPrivateKey().toBase64()}
+Address = $address
+DNS = $dns
+
+[Peer]
+PublicKey = $serverKeyText
+Endpoint = $endpoint
+AllowedIPs = 0.0.0.0/0, ::/0
+PersistentKeepalive = 25
+"""
+            val bytes = configText.toByteArray(StandardCharsets.UTF_8)
+            val parsed = Config.parse(ByteArrayInputStream(bytes))
+            saveEncryptedConfig(bytes)
+            tunnelConfig = parsed
+            showStatus("配置已在本机生成并加密保存。IPv4 经 VPN 转发；IPv6 会被导入隧道，当前服务器未配置 IPv6 出口时可能无法访问 IPv6 网站。")
+            updateButtons()
+        } catch (e: Exception) {
+            showStatus("生成配置失败：${e.message ?: "请检查填写内容"}")
         }
     }
 
