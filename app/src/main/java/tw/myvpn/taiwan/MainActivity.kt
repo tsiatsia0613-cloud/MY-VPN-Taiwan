@@ -160,23 +160,23 @@ class MainActivity : ComponentActivity() {
         serverEndpointInput = EditText(this).apply {
             hint = "服务器地址:端口，例如 vpn.example.com:51820"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            singleLine = true
+            maxLines = 1
         }
         serverPublicKeyInput = EditText(this).apply {
             hint = "服务器 WireGuard 公钥"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-            singleLine = true
+            maxLines = 1
         }
         clientAddressInput = EditText(this).apply {
             hint = "分配给本设备的地址，例如 10.66.0.2/32"
             inputType = InputType.TYPE_CLASS_TEXT
-            singleLine = true
+            maxLines = 1
         }
         dnsInput = EditText(this).apply {
             hint = "DNS（默认 1.1.1.1）"
             inputType = InputType.TYPE_CLASS_TEXT
             setText("1.1.1.1")
-            singleLine = true
+            maxLines = 1
         }
         buildConfigButton = Button(this).apply {
             text = "在本机生成并保存 VPN 配置"
