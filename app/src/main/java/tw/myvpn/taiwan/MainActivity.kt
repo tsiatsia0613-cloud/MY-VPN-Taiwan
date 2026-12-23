@@ -1,6 +1,6 @@
 package tw.myvpn.taiwan
 
-import android.app.Activity
+import androidx.activity.ComponentActivity
 import android.net.VpnService
 import android.os.Bundle
 import android.graphics.Color
@@ -15,7 +15,7 @@ import com.wireguard.config.Config
 import java.io.ByteArrayInputStream
 import java.util.concurrent.Executors
 
-class MainActivity : Activity() {
+class MainActivity : ComponentActivity() {
     private val worker = Executors.newSingleThreadExecutor()
     private lateinit var backend: GoBackend
     private lateinit var status: TextView
